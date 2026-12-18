@@ -1,0 +1,927 @@
+<html>
+<head>
+<title>Person Lookup</title>
+<HTA:Application
+	ID="oApp"
+	ApplicationName="Person Lookup"
+	icon="Person-Lookup.ico"
+	Border="thick"
+	BorderStyle="normal"
+	Caption="yes"
+	ContextMenu="yes"
+	InnerBorder="yes"
+	MaximizeButton="no"
+	MinimizeButton="yes"
+	Navigable="no"
+	Scroll="no"
+	ScrollFlat="no"
+	Selection="no"
+	ShowInTaskbar="yes"
+	SingleInstance="yes"
+	SysMenu="yes"
+	Version="3.0"
+	WindowState="normal"
+/>
+
+<style type="text/css">
+body, table {
+	background-color:#b3ccff;
+	font-family:Arial,Helvetica,sans-serif;
+	font-style:normal;
+	font-size:10pt;
+	color:#333333;
+};
+
+td {
+	padding:1px;
+};
+
+th {
+	padding:1px;
+	text-align:right;
+};
+
+.data {
+	cursor:pointer;
+};
+</style>
+
+<script language="VBScript">
+'---------------------------------------------------------------------------------------------------
+' NAME     : PERSON LOOKUP
+' FILE     : Person-Lookup.hta
+' AUTHOR   : Greg Webb (greg.webb@greg.roy.bean.com)
+' VERSION  : 3.0
+' DATE     : 01-Jan-2020
+' PURPOSE  : Queries LDAP and returns attributes for person based on provided Email Address (mail), 
+'          : GMID (uid), GMIN (gmUniqueIdentifier), Person ID (gmPersonId) or Full Name (cn).
+' REVISIONS: 
+'   1.0   (16-Apr-14) - Created.
+'   1.0.1 (21-Apr-14) - Update host names and system credentials.
+'   1.0.2 (23-Apr-14) - Clear fields on initialization.
+'                     - Convert GMID (uid) to uppercase.
+'                     - Copy to clipboard.
+'   1.1   (13-May-14) - HTML code clean-up.
+'                     - Add memberOf attribute.
+'   1.2   (28-May-14) - Add cn as search field.
+'                     - Add gmLocationStructureID and gmLocationStructureName attributes.
+'   1.2.1 (10-Jun-14) - Include cn in auto detect key logic.
+'                     - Add prompt when search results are empty.
+'   1.2.2 (13-Jun-14) - Add roomNumber attribute.
+'   1.3   (08-Jul-14) - Add button to open People Finder profile.
+'                     - Expand Member Of field.
+'   1.4   (25-Aug-14) - Add gmLocationState and gmLocationCity.
+'   1.4.1 (26-Aug-14) - Move gmLocationRegion and uid fields.
+'   1.4.2 (26-Aug-14) - Move GMID (uid) under Status (entryStatus).
+'   1.5   (11-Sep-14) - Add CRLF as memberOf multi-value separator.
+'                     - Sort memberOf field.
+'   1.6   (30-Sep-14) - Add gmOtherMailAddress and gmLocationFloor.
+'   1.7   (20-Nov-14) - Consolidate gmLocationSite and gmLocationStructure fields.
+'                     - Consolidate gmOrg fields.
+'                     - Button to open Access Administration.
+'   1.7.1 (20-Nov-14) - Enable window resizing.
+'   2.0   (12-Dec-14) - Call ProcessLookup on Enter key press.
+'                     - Fix sort memberOf dropping first group in list.
+'                     - Pop-up help for Search For field.
+'                     - Trim value back to UI Search For field.
+'                     - Site/Structure is paren'd when name value is blank.
+'                     - Enable copy to clipboard from all fields and field labels.
+'                     - Hover pointer on copy to clipboard fields.
+'                     - Resize window based on screen DPI.
+'   2.0.1 (08-Jan-15) - Increase button size so button text is not truncated when using a higher 
+'                       DPI.
+'   2.1 (09-Feb-15)   - Allow "Display Name <local.part@domain.part>" formatted email address in 
+'                       Search For field.
+'                     - Navigation when multiple records are returned.
+'   2.2 (21-Mar-15)   - Filter memberOf field by OU.
+'                     - Give Search For field default focus.
+'   2.3 (14-Sep-15)   - Add filter for entryStatus (active vs. not active).
+'   2.4 (05-Jul-16)   - Change ‘Open in People Finder’ button to point to the new People Search site.
+'                     - Add button to open user's organization in Org Viewer.
+'   2.5 (30-Sep-16)   - Include futurehire and active in default query.
+'   2.5.1 (18-Oct-16) - Add AD domain, remove person type.
+'   2.5.2 (25-Oct-16) - Tool tip popup with attribute names.
+'   2.6 (09-Aug-17)   - Replace myshare.gm.com with peoplefinder.gm.com/person/home/show/<uid>.
+'                     - Disable First/Prev on initial display multiple results.
+'                     - Add gmCompanyAssociation.
+'                     - Add search by Last Name (sn) to drop down.
+'                     - Add search by First Name (givenName) | Last Name (sn).
+'   2.6.1 (24-Aug-17) - Perform wildcard search if First Name or Last Name is blank.
+'                     - Allow "Display Name (local.part@domain.part)" formatted email address in 
+'                       Search For field.
+'   2.6.2 (06-Sep-17) - Auto-detect incorrectly detects 9 character names as gmUniqueIdentifier.
+'                     - Remove gmPersonId as search type.
+'                     - "C" incorrectly parsed for search for contractors with email addresses 
+'                       formatted as "Display Name (C) (local.part@domain.part)".
+'   2.6.3 (08-Dec-17) - Add Department ID as last five characters of gmDepartment.
+'                     - Add gmLocationPostalCode.
+'   2.6.4 (07-Apr-19) - Change to use encrypted LDAPS connection to GPLD.
+'   3.0   (01-Jan-20) - Point to new version of Access Admin.
+'                     - Search phone number & mobile number.
+'                     - Search other email address.
+'                     - Shift click copies to clipboard in lower case, Alt click copies in upper case.
+'                     - Add "Click to copy 'attributeName' to clipboard" tool tip
+'                     - Add company and gmContractorCompany
+'   3.x (future)      - FUTURE ENHANCEMENTS
+'                     - Change to use secure connection (SSL).
+'                     - Search by telephone number
+'                     - Add company
+'                     - Click mail to mailto and sip
+'                     - Request from Jeffrey A Witt <Jeffrey.Witt@gm.com>
+'                     - Enhanced wildcard search.
+'                     - Use HKLM\Software\Classes\http(https)\shell\open\command as default browser
+'                       and/or use cookie to save browser preference
+'                     - Ability to set browser preference
+'                     - Lookup gmOrg name
+'                     - Add picture
+'---------------------------------------------------------------------------------------------------
+
+Option Explicit
+
+'---------------------------------------------------------------------------------------------------
+' CONSTANTS
+'---------------------------------------------------------------------------------------------------
+Const conAppName   = "Person Lookup"
+
+Const adVarChar = 200
+Const MaxCharacters = 255
+Const adFldIsNullable = 32
+
+'---------------------------------------------------------------------------------------------------
+' CONNECTION CONSTANTS
+'---------------------------------------------------------------------------------------------------
+Const adStateClosed     = 0	 'The object is closed
+Const adStateOpen       = 1	 'The object is open
+Const adStateConnecting = 2	 'The object is connecting
+Const adStateExecuting 	= 4	 'The object is executing a command
+Const adStateFetching 	= 8	 'The rows of the object are being retrieved
+
+'---------------------------------------------------------------------------------------------------
+' GLOBAL OBJECTS
+'---------------------------------------------------------------------------------------------------
+Dim g_objShell     'WScript.Shell
+Dim g_cnLDAP       'ADODB.Connection
+Dim g_rsLDAP       'ADODB.Recordset
+
+Set g_objShell = CreateObject("WScript.Shell")
+
+'---------------------------------------------------------------------------------------------------
+' GLOBAL VARIABLES
+'---------------------------------------------------------------------------------------------------
+Dim g_strMsg
+Dim g_arrAttributes
+Dim g_objGroupList
+
+'---------------------------------------------------------------------------------------------------
+' NAME   : WINDOW ON LOAD
+' PURPOSE: Tasks to perform immediately after the application opens.
+' INPUT  : None
+' OUTPUT : None
+'---------------------------------------------------------------------------------------------------
+Sub Window_onLoad
+	txtSearchString.Focus
+End Sub
+
+'---------------------------------------------------------------------------------------------------
+' NAME   : SET WINDOW SIZE
+' PURPOSE: Resizes window based on inputs and adjusts based on screen DPI.
+' INPUT  : intWidth, intHeight
+' OUTPUT : None
+'---------------------------------------------------------------------------------------------------
+Sub SetWindowSize(intWidth, intHeight)
+	Dim intDeviceXDPI, intLogicalXDPI, intScaleFactor
+
+	On Error Resume Next
+	
+	intDeviceXDPI = window.screen.deviceXDPI
+	'intLogicalXDPI = window.screen.logicalXDPI
+	
+	intScaleFactor = window.screen.deviceXDPI / 96
+	If intScaleFactor <> 1 Then
+		intWidth = Int((intWidth * intScaleFactor) + 0.5)
+		intHeight = Int((intHeight * intScaleFactor) + 0.5)
+	End If
+	
+	Call Err.Clear()
+	Call Self.ResizeTo(intWidth, intHeight)
+	If Err.Number Then Call Self.SetTimeout("Call SetWindowSize(" & intWidth & ", " & intHeight & ")", 250)
+End Sub
+Call SetWindowSize(1000, 730)
+
+'---------------------------------------------------------------------------------------------------
+' NAME   : PROCESS LOOKUP
+' PURPOSE: Process the LDAP query.
+' INPUT  : None
+' OUTPUT : None
+'---------------------------------------------------------------------------------------------------
+Sub ProcessLookup()
+	Dim strLDAPServer, strLDAPDN, strADsPath, strFilter, strAttributes, strScope
+	Dim strAttrName, strElementID, strQuery, strSearchField, strSearchString, strFirstName, strLastName
+	Dim arrSearchString
+	Dim i, iPos
+	
+	On Error Resume Next
+	
+	'-----------------------------------------------------------------------------------------------
+	' INITIALIZATION
+	'-----------------------------------------------------------------------------------------------
+	If Trim(txtSearchString.Value) = "" Then
+		g_strMsg = "You must enter a value to search for."
+		MsgBox g_strMsg, vbOKOnly + vbCritical, conAppName
+		Exit Sub
+	Else
+		strSearchString = Trim(txtSearchString.Value)
+		txtSearchString.Value = strSearchString
+	End If
+	
+	If lstSearchField.Value = "AUTO-DETECT" Then
+		If InStr(1, strSearchString, "@", vbTextCompare) > 0 Then
+			strSearchField = "mail"
+		ElseIf InStr(1, strSearchString, " ", vbTextCompare) > 0 Then
+			strSearchField = "cn"
+		ElseIf Len(strSearchString) = 9 Then
+			strSearchField = "gmUniqueIdentifier"
+		ElseIf Len(strSearchString) = 6 Then
+			strSearchField = "uid"
+		Else
+			strSearchField = "cn"
+		End If
+	Else
+		strSearchField = lstSearchField.Value
+	End If
+	
+	If strSearchField = "mail" Then
+		iPos = InStr(1, strSearchString, "<", vbTextCompare)
+		If iPos > 0 Then
+			strSearchString = Right(strSearchString, Len(strSearchString) - iPos)
+			iPos = InStr(1, strSearchString, ">", vbTextCompare)
+			If iPos > 0 Then
+				strSearchString = Left(strSearchString, iPos - 1)
+			End If
+			txtSearchString.Value = Trim(strSearchString)
+		End If
+		strSearchString = Replace(strSearchString, "(C)", "", 1, 1, vbBinaryCompare)
+		iPos = InStr(1, strSearchString, "(", vbTextCompare)
+		If iPos > 0 Then
+			strSearchString = Right(strSearchString, Len(strSearchString) - iPos)
+			iPos = InStr(1, strSearchString, ")", vbTextCompare)
+			If iPos > 0 Then
+				strSearchString = Left(strSearchString, iPos - 1)
+			End If
+			txtSearchString.Value = Trim(strSearchString)
+		End If
+	End If
+	
+	strAttributes = "gmUserAliases,cn,gmPreferredName,title,gmLocationRegion,gmDivision,gmBusinessFunction,gmOrgDirect,gmOrgPrimary,gmDepartment,mail,"
+	strAttributes = strAttributes & "gmOtherMailAddress,telephoneNumber,mobile,entryStatus,uid,gmUniqueIdentifier,gmPersonType,nonGmPersonType,"
+	strAttributes = strAttributes & "gmCompanyAssociation,gmLocationCountry,personSourceCountry,gmWorkAssignmentCountry,gmLocationState,gmLocationCity,gmLocationPostalCode,"
+	strAttributes = strAttributes & "gmLocationSiteId,gmLocationSiteName,gmLocationStructureID,gmLocationStructureName,gmLocationFloor,roomNumber,memberOf"
+	strAttributes = "ADsPath," & strAttributes
+	g_arrAttributes = Split(strAttributes, ",", -1, vbTextCompare)
+	
+	For i = 1 To UBound(g_arrAttributes)
+		strAttrName = Trim(g_arrAttributes(i))
+		strElementID = "txt" & strAttrName
+		Document.GetElementByID(strElementID).InnerHTML = ""
+	Next
+	Document.GetElementByID("txtGmOrgHeader").InnerHTML = "Organization"
+	Document.GetElementByID("txtGmOrgHeader").SetAttribute "title", "gmOrg"
+	Document.GetElementByID("txtGmOrg").InnerHTML = ""
+	Document.GetElementByID("txtGmDeptCode").InnerHTML = ""
+	Document.GetElementByID("txtGmLocationSiteHeader").SetAttribute "title", "gmLocationSite"
+	Document.GetElementByID("txtGmLocationSite").InnerHTML = ""
+	Document.GetElementByID("txtGmLocationStructureHeader").SetAttribute "title", "gmLocationStructure"
+	Document.GetElementByID("txtGmLocationStructure").InnerHTML = ""
+	Document.GetElementByID("txtRecCounter").InnerHTML = ""
+	btnFirst.Disabled = True
+	btnPrev.Disabled = True
+	btnNext.Disabled = True
+	btnLast.Disabled = True
+	
+	'-----------------------------------------------------------------------------------------------
+	' CONNECT TO LDAP SERVER
+	'-----------------------------------------------------------------------------------------------
+	'<LDAP://server/adsidn>;filter;attributes;scope
+	strLDAPServer = Split(lstHost.Value, "|", -1, vbTextCompare)(0)
+	strLDAPDN = "ou=People,dc=gm,dc=com"
+	strADsPath = "LDAP://" & strLDAPServer & "/" & strLDAPDN
+	'MsgBox strADsPath, vbOKOnly + vbInformation, conAppName
+	'base    : Search only returns simply the object which was given as the search base (to check if the object exists)
+	'onelevel: Search only returns objects which are stored directly in the given search base container.
+	'subtree : Recursive search in the given search base container and all child containers therein.
+	strScope = "subtree"
+	Set g_cnLDAP = CreateObject("ADODB.Connection")
+	g_cnLDAP.Provider = "ADsDSOObject"
+	g_cnLDAP.Properties("User ID") = Split(lstHost.Value, "|", -1, vbTextCompare)(1)
+	g_cnLDAP.Properties("Password") = Split(lstHost.Value, "|", -1, vbTextCompare)(2)
+	g_cnLDAP.Open "ADs Provider"
+	
+	'-----------------------------------------------------------------------------------------------
+	' PROCESS LDAP QUERY
+	'-----------------------------------------------------------------------------------------------
+	If chkIncludeDeleted.Checked Then
+		If InStr(1, strSearchString, "|", vbTextCompare) > 0 Then
+			arrSearchString = Split(strSearchString, "|", 2, vbTextCompare)
+			strFirstName = Trim(arrSearchString(0))
+			strLastName = Trim(arrSearchString(1))
+			If strFirstName = "" Then strFirstName = "*"
+			If strLastName = "" Then strLastName = "*"
+			strFilter = "(&(givenName=" & strFirstName & ")(sn=" & strLastName & "))"
+		Else
+			strFilter = "(" & strSearchField & "=" & strSearchString & ")"
+		End If
+	Else
+		If InStr(1, strSearchString, "|", vbTextCompare) > 0 Then
+			arrSearchString = Split(strSearchString, "|", 2, vbTextCompare)
+			strFirstName = Trim(arrSearchString(0))
+			strLastName = Trim(arrSearchString(1))
+			If strFirstName = "" Then strFirstName = "*"
+			If strLastName = "" Then strLastName = "*"
+			strFilter = "(&(!entryStatus=deleted)(givenName=" & strFirstName & ")(sn=" & strLastName & "))"
+		Else
+			strFilter = "(&(!entryStatus=deleted)(" & strSearchField & "=" & strSearchString & "))"
+		End If
+	End If
+	'MsgBox strFilter, vbOKOnly + vbInformation, conAppName
+	'Exit Sub
+	strQuery = "<" & strADsPath & ">;" & strFilter & ";" & strAttributes & ";" & strScope
+	Set g_rsLDAP = g_cnLDAP.Execute(strQuery)
+	If Err.Number <> 0 Then
+		HandleError
+		Exit Sub
+	End If
+	If g_rsLDAP.EOF Then
+		g_strMsg = "There were no matches for your search criteria.  Please try a different search."
+		MsgBox g_strMsg, vbOKOnly + vbInformation, conAppName
+	Else
+		If g_rsLDAP.RecordCount > 1 Then
+			Document.GetElementByID("txtRecCounter").InnerHTML = "Record " & CStr(g_rsLDAP.AbsolutePosition) & " out of " & g_rsLDAP.RecordCount
+			btnFirst.Disabled = True
+			btnPrev.Disabled = True
+			btnNext.Disabled = False
+			btnLast.Disabled = False
+		End If
+		ParseRecordset()
+	End If
+	 
+	'-----------------------------------------------------------------------------------------------
+	' FINALIZATION
+	'-----------------------------------------------------------------------------------------------
+	'If Not (g_rsLDAP Is Nothing) Then
+	'	If g_rsLDAP.State = adStateOpen Then g_rsLDAP.Close
+	'	Set g_rsLDAP = Nothing
+	'End If
+	'If Not (g_cnLDAP Is Nothing) Then
+	'	If g_cnLDAP.State = adStateOpen Then g_cnLDAP.Close
+	'	Set g_cnLDAP = Nothing
+	'End If
+End Sub
+
+'---------------------------------------------------------------------------------------------------
+' NAME   : PARSE RECORDSET
+' PURPOSE: Parse recordset returned from LDAP query and display.
+' INPUT  : None
+' OUTPUT : None
+'---------------------------------------------------------------------------------------------------
+Sub ParseRecordset()
+	Dim strAttrName, strAttrValue, arrAttrValue, strElementID
+	Dim objFilterList, strListItem, objOption
+	Dim strGmLocationSite, strGmLocationStructure
+	Dim i, j
+	
+	For i = 1 To UBound(g_arrAttributes)
+		strAttrName = Trim(g_arrAttributes(i))
+		strAttrValue = ConvertToString(g_rsLDAP(g_arrAttributes(i)))
+		If StrComp(strAttrName,"uid",vbTextCompare) = 0 Then
+			strAttrValue = UCase(strAttrValue)
+		End If
+		If StrComp(strAttrName,"gmOrgDirect",vbTextCompare) = 0 Or StrComp(strAttrName,"gmOrgPrimary",vbTextCompare) = 0 Then
+			If strAttrValue <> "" Then
+				strAttrValue = Replace(strAttrValue, "dc=com", "", 1, -1, vbTextCompare)
+				strAttrValue = Replace(strAttrValue, "dc=gm", "", 1, -1, vbTextCompare)
+				strAttrValue = Replace(strAttrValue, "ou=organizations", "", 1, -1, vbTextCompare)
+				strAttrValue = Replace(strAttrValue, "ou=", "", 1, -1, vbTextCompare)
+				strAttrValue = Replace(strAttrValue, ",", "", 1, -1, vbTextCompare)
+			End If
+		End If
+		If StrComp(strAttrName,"memberOf",vbTextCompare) = 0 Then
+			Set g_objGroupList = CreateObject("System.Collections.ArrayList")
+			If strAttrValue = "" Then
+				g_objGroupList.Add "NONE"
+			Else
+				strAttrValue = Replace(strAttrValue, ",dc=com", "", 1, -1, vbTextCompare)
+				strAttrValue = Replace(strAttrValue, ",dc=gm", "", 1, -1, vbTextCompare)
+				strAttrValue = Replace(strAttrValue, ",ou=groups", "", 1, -1, vbTextCompare)
+				strAttrValue = Replace(strAttrValue, ",ou=appgroups", "", 1, -1, vbTextCompare)
+				strAttrValue = Replace(strAttrValue, "ou=", "", 1, -1, vbTextCompare)
+				strAttrValue = Replace(strAttrValue, "cn=", "", 1, -1, vbTextCompare)
+				strAttrValue = Replace(strAttrValue, ",", "/", 1, -1, vbTextCompare)
+				arrAttrValue = Split(strAttrValue, ";", -1, vbTextCompare)
+				Set objFilterList = CreateObject("System.Collections.ArrayList")
+				For j = 0 To UBound(arrAttrValue)
+					g_objGroupList.Add Trim(arrAttrValue(j))
+					strListItem = Split(arrAttrValue(j), "/", -1, vbTextCompare)(1)
+					If objFilterList.Contains(strListItem) = False Then
+						objFilterList.Add Trim(strListItem)
+					End If
+				Next
+				g_objGroupList.Sort
+				objFilterList.Sort
+				For Each objOption in lstGroupFilter.Options
+					objOption.RemoveNode
+				Next
+				Set objOption = Document.CreateElement("OPTION")
+				objOption.Text = "All Groups"
+				objOption.Value = "ALL-GROUPS"
+				lstGroupFilter.Add(objOption)
+				For Each strListItem in objFilterList
+					Set objOption = Document.CreateElement("OPTION")
+					objOption.Text = strListItem
+					objOption.Value = "/" & strListItem
+					lstGroupFilter.Add(objOption)
+				Next
+			End If
+		End If
+		If StrComp(strAttrName,"memberOf",vbTextCompare) = 0 Then
+			FilterGroups("ALL-GROUPS")
+		Else
+			strElementID = "txt" & strAttrName
+			Document.GetElementByID(strElementID).InnerHTML = strAttrValue
+		End If
+	Next
+	
+	'Format Department Code
+	If Document.GetElementByID("txtGmDepartment").InnerHTML = "" Then
+		Document.GetElementByID("txtGmDeptCode").InnerHTML = ""
+	Else
+		Document.GetElementByID("txtGmDeptCode").InnerHTML = Right(Document.GetElementByID("txtGmDepartment").InnerHTML, 5)
+	End If
+	
+	'Format Organization
+	If Document.GetElementByID("txtGmPersonType").InnerHTML = "N" Then
+		Document.GetElementByID("txtGmOrgHeader").InnerHTML = "Primary Organization"
+		Document.GetElementByID("txtGmOrgHeader").SetAttribute "title", "gmOrgPrimary"
+		Document.GetElementByID("txtGmOrg").InnerHTML = Document.GetElementByID("txtGmOrgPrimary").InnerHTML
+	ElseIf Document.GetElementByID("txtGmPersonType").InnerHTML = "H" Then
+		Document.GetElementByID("txtGmOrgHeader").InnerHTML = "Organization"
+		Document.GetElementByID("txtGmOrgHeader").SetAttribute "title", "gmOrg"
+		Document.GetElementByID("txtGmOrg").InnerHTML = ""
+	Else
+		Document.GetElementByID("txtGmOrgHeader").InnerHTML = "Direct Organization"
+		Document.GetElementByID("txtGmOrgHeader").SetAttribute "title", "gmOrgDirect"
+		Document.GetElementByID("txtGmOrg").InnerHTML = Document.GetElementByID("txtGmOrgDirect").InnerHTML
+	End If
+	
+	'Format Site
+	If Document.GetElementByID("txtGmLocationSiteId").InnerHTML = "" Then
+		Document.GetElementByID("txtGmLocationSiteHeader").SetAttribute "title", "gmLocationSiteName"
+		strGmLocationSite = Document.GetElementByID("txtGmLocationSiteName").InnerHTML
+	Else
+		If Document.GetElementByID("txtGmLocationSiteName").InnerHTML = "" Then
+			Document.GetElementByID("txtGmLocationSiteHeader").SetAttribute "title", "gmLocationSiteId"
+			strGmLocationSite = Document.GetElementByID("txtGmLocationSiteId").InnerHTML
+		Else
+			Document.GetElementByID("txtGmLocationSiteHeader").SetAttribute "title", "gmLocationSiteName [gmLocationSiteId]"
+			strGmLocationSite = Document.GetElementByID("txtGmLocationSiteName").InnerHTML & " [" & Document.GetElementByID("txtGmLocationSiteId").InnerHTML & "]"
+		End If
+	End If
+	Document.GetElementByID("txtGmLocationSite").InnerHTML = strGmLocationSite
+	
+	'Format Structure
+	If Document.GetElementByID("txtGmLocationStructureId").InnerHTML = "" Then
+		Document.GetElementByID("txtGmLocationStructureHeader").SetAttribute "title", "gmLocationStructureId"
+		strGmLocationStructure = Document.GetElementByID("txtGmLocationStructureName").InnerHTML
+	Else
+		If Document.GetElementByID("txtGmLocationStructureName").InnerHTML = "" Then
+			Document.GetElementByID("txtGmLocationStructureHeader").SetAttribute "title", "gmLocationStructureName"
+			strGmLocationStructure = Document.GetElementByID("txtGmLocationStructureId").InnerHTML
+		Else
+			Document.GetElementByID("txtGmLocationStructureHeader").SetAttribute "title", "gmLocationStructureName [gmLocationStructureId]"
+			strGmLocationStructure = Document.GetElementByID("txtGmLocationStructureName").InnerHTML & " [" & Document.GetElementByID("txtGmLocationStructureId").InnerHTML & "]"
+		End If
+	End If
+	Document.GetElementByID("txtGmLocationStructure").InnerHTML = strGmLocationStructure
+End Sub
+
+'---------------------------------------------------------------------------------------------------
+' NAME   : FILTER GROUPS
+' PURPOSE: Load Groups field based on Group Filter.
+' INPUT  : strFilter
+' OUTPUT : None
+'---------------------------------------------------------------------------------------------------
+Sub FilterGroups(strFilter)
+	Dim strAttrValue, strListItem
+	
+	strAttrValue = ""
+	If strFilter = "ALL-GROUPS" Then
+		For Each strListItem in g_objGroupList
+			strAttrValue = strAttrValue & strListItem & ";"
+		Next
+	Else
+		For Each strListItem in g_objGroupList
+			If InStr(1, strListItem, strFilter, vbTextCompare) > 0 Then
+				strAttrValue = strAttrValue & strListItem & ";"
+			End If
+		Next
+	End If
+	strAttrValue = Left(strAttrValue, Len(strAttrValue)-1)
+	strAttrValue = Replace(strAttrValue, ";", "<br />", 1, -1, vbTextCompare)
+	Document.GetElementByID("txtMemberOf").InnerHTML = strAttrValue
+End Sub
+
+'---------------------------------------------------------------------------------------------------
+' NAME   : MOVE RECORDSET
+' PURPOSE: Control cursor through recordset.
+' INPUT  : strAction
+' OUTPUT : None
+'---------------------------------------------------------------------------------------------------
+Sub MoveRecordset(strAction)
+	Select Case strAction
+	Case "NEXT"
+		g_rsLDAP.MoveNext
+		If g_rsLDAP.EOF Then
+			g_rsLDAP.MoveLast
+		End If
+		ParseRecordset()
+		
+	Case "PREV"
+		g_rsLDAP.MovePrevious
+		If g_rsLDAP.BOF Then
+			g_rsLDAP.MoveFirst
+		End If
+		ParseRecordset()
+		
+	Case "LAST"
+		g_rsLDAP.MoveLast
+		ParseRecordset()
+		
+	Case "FIRST"
+		g_rsLDAP.MoveFirst
+		ParseRecordset()
+	End Select
+	
+	Document.GetElementByID("txtRecCounter").InnerHTML = "Record " & CStr(g_rsLDAP.AbsolutePosition) & " out of " & g_rsLDAP.RecordCount
+	If g_rsLDAP.AbsolutePosition = 1 Then
+		btnFirst.Disabled = True
+		btnPrev.Disabled = True
+		btnNext.Disabled = False
+		btnLast.Disabled = False
+	ElseIf g_rsLDAP.AbsolutePosition = g_rsLDAP.RecordCount Then
+		btnFirst.Disabled = False
+		btnPrev.Disabled = False
+		btnNext.Disabled = True
+		btnLast.Disabled = True
+	Else
+		btnFirst.Disabled = False
+		btnPrev.Disabled = False
+		btnNext.Disabled = False
+		btnLast.Disabled = False
+	End If
+	g_objShell.Run "%comspec% /C Echo.", 0, True
+End Sub
+
+'---------------------------------------------------------------------------------------------------
+' NAME   : CONVERT TO STRING
+' PURPOSE: Convert array and null values to string.
+' INPUT  : varSource
+' OUTPUT : varSource converted to a delimited string
+'---------------------------------------------------------------------------------------------------
+Function ConvertToString(varSource)
+	Dim varValue
+	
+	varValue = varSource
+	If IsNull(varValue) Then
+		ConvertToString = ""
+	ElseIf IsArray(varSource) Then
+		ConvertToString = Join(varValue, "; ")
+	Else
+		ConvertToString = varValue
+	End If
+End Function
+
+'---------------------------------------------------------------------------------------------------
+' NAME   : COPY TO CLIPBOARD
+' PURPOSE: Copy value of passed element to clipboard.
+' INPUT  : ElementID
+' OUTPUT : None
+'---------------------------------------------------------------------------------------------------
+Sub CopyToClipboard(ElementID)
+	Dim strElementValue
+	
+	strElementValue = Document.GetElementByID(ElementID).InnerHTML
+	If strElementValue <> "" Then
+		If InStr(1, strElementValue, "<BR>", vbTextCompare) > 0 Then
+			strElementValue = Replace(strElementValue, "<BR>", vbCrLf, 1, -1, vbTextCompare)
+		End If
+		If window.event.ctrlKey Then
+			strElementValue = LCase(strElementValue)
+		ElseIf window.event.altKey Then
+			strElementValue = UCase(strElementValue)
+		End If
+		window.clipboardData.setData "text", strElementValue
+	End If
+End Sub
+
+'---------------------------------------------------------------------------------------------------
+' NAME   : OPEN PROFILE
+' PURPOSE: Open user's profile in People Search using default browser.
+' INPUT  : None
+' OUTPUT : None
+'---------------------------------------------------------------------------------------------------
+Sub OpenProfile()
+	Dim strGMID, strServer, strURL
+	
+	strGMID = Document.GetElementByID("txtUid").InnerHTML
+	strServer = Split(lstHost.Value, "|", -1, vbTextCompare)(0)
+	If strGMID = "" Or Left(strGMID, 1) = "&" Then
+		If InStr(1, strServer, "-pp.", vbTextCompare) > 0 Then
+			strURL = "https://search.share.pp.gm.com/pages/peopleresults.aspx"
+		Else
+			strURL = "https://search.share.gm.com/pages/peopleresults.aspx"
+		End If
+		g_objShell.Run(strURL)
+	Else
+		If InStr(1, strServer, "-pp.", vbTextCompare) > 0 Then
+			strURL = "https://peoplefinder.pp.gm.com/person/home/show/" & strGMID
+		Else
+			strURL = "https://peoplefinder.gm.com/person/home/show/" & strGMID
+		End If
+		g_objShell.Run(strURL)
+	End If
+End Sub
+
+'---------------------------------------------------------------------------------------------------
+' NAME   : OPEN ORG
+' PURPOSE: Open user's organization in Org Viewer using default browser.
+' INPUT  : None
+' OUTPUT : None
+'---------------------------------------------------------------------------------------------------
+Sub OpenOrg()
+	Dim strGmOrg, strServer, strURL
+	
+	strGmOrg = Trim(Document.GetElementByID("txtGmOrg").InnerHTML)
+	strServer = Split(lstHost.Value, "|", -1, vbTextCompare)(0)
+	If strGmOrg = "" Or Left(strGmOrg, 1) = "&" Then
+		g_strMsg = "There is no organization to display."
+		MsgBox g_strMsg, vbOKOnly + vbInformation, conAppName
+	Else
+		If InStr(1, strServer, "-pp.", vbTextCompare) > 0 Then
+			strURL = "https://orgviewer.pp.gm.com/" & strGmOrg
+		Else
+			strURL = "https://orgviewer.gm.com/" & strGmOrg
+		End If
+		g_objShell.Run(strURL)
+	End If
+End Sub
+
+'---------------------------------------------------------------------------------------------------
+' NAME   : OPEN ACCESS ADMINISTRATOR
+' PURPOSE: Open Access Administrator using default browser.
+' INPUT  : None
+' OUTPUT : None
+'---------------------------------------------------------------------------------------------------
+Sub OpenAccessAdmin()
+	Dim strServer, strURL
+	
+	strServer = Split(lstHost.Value, "|", -1, vbTextCompare)(0)
+	If InStr(1, strServer, ".pp.", vbTextCompare) > 0 Then
+		strURL = "https://admsvcs.pp.gm.com"
+	Else
+		strURL = "https://admsvcs.gm.com"
+	End If
+	g_objShell.Run(strURL)
+End Sub
+
+'---------------------------------------------------------------------------------------------------
+' NAME   : HANDLE ERROR
+' PURPOSE: Displays formatted error message.
+' INPUT  : None
+' OUTPUT : None
+'---------------------------------------------------------------------------------------------------
+Sub HandleError()
+	MsgBox Err.Description, vbOKOnly + vbCritical, conAppName
+	'CStr(Err.Number)
+	'Err.Source
+	Err.Clear
+End Sub
+</script>
+</head>
+
+<body>
+<h1 style="text-align:center;">Person Lookup</h1>
+
+<table border="0">
+	<col width="175"></col>
+	<col width="375"></col>
+	<col width="375"></col>
+	<tr>
+		<th>Environment:&nbsp;</th>
+		<td>
+			<select id="lstHost" style="width:275">
+				<!-- <option selected value="gpld2s.gm.com:636|uid=GMP609,ou=People,dc=gm,dc=com|HjF93VRx">GPLDv2 Production</option> -->
+				<option selected value="gpld2s.gm.com:636|uid=xxxxxx,ou=People,dc=gm,dc=com|<change to your production password>">GPLDv2 Production</option>
+				<option value="gpld2s.pp.gm.com:636|uid=xxxxxx,ou=People,dc=gm,dc=com|<change to your pre-production password>">GPLDv2 Pre-Production</option>
+			</select>
+		</td>
+		<td>
+			<input type="checkbox" id="chkIncludeDeleted" value="yes" /> Include Deleted Users
+		</td>
+	</tr>
+	<tr>
+		<th>Search Field:&nbsp;</th>
+		<td colspan="2">
+			<select id="lstSearchField" style="width:275">
+				<option selected value="AUTO-DETECT">Auto Detect</option>
+				<option value="mail">Email Address (mail)</option>
+				<option value="uid">GMID (uid)</option>
+				<option value="gmUniqueIdentifier">GMIN (gmUniqueIdentifier)</option>
+				<option value="cn">Full Name (cn)</option>
+				<option value="sn">Last Name (sn)</option>
+				<option value="sn">First Name (givenName) | Last Name (sn)</option>
+				<option value="telephoneNumber">Phone Numbers (telephoneNumber, mobile)</option>
+			</select>
+		</td>
+	</tr>
+	<tr>
+		<th>Search For:&nbsp;</th>
+		<td title="Enter a GMID, GMIN, Email Address, Person ID, or Full Name.&nbsp;&nbsp;Use the asterisk (*) for wildcard character.">
+			<input type="text" id="txtSearchString"  onKeydown="vbscript: if window.event.keyCode=13 then ProcessLookup()" style="width:275" />
+		</td>
+		<td>
+			<input type="button" id="btnFirst" value="First" onClick="MoveRecordset('FIRST')" disabled />&nbsp;
+			<input type="button" id="btnPrev" value="Prev" onClick="MoveRecordset('PREV')" disabled />&nbsp;
+			<input type="button" id="btnNext" value="Next" onClick="MoveRecordset('NEXT')" disabled />&nbsp;
+			<input type="button" id="btnLast" value="Last" onClick="MoveRecordset('LAST')" disabled />
+		</td>
+	</tr>
+	<tr>
+		<th>Group Filter:&nbsp;</th>
+		<td>
+			<select id="lstGroupFilter" onChange="FilterGroups(lstGroupFilter.Value)" style="width:275">
+				<option selected value="ALL-GROUPS">All Groups</option>
+			</select>
+		</td>
+		<td><span id="txtRecCounter">&nbsp;</span></td>
+	</tr>
+</table>
+
+<table border="0">
+<tr>
+<td>
+	<!-- COLUMN ONE -->
+	<table border="0">
+		<col width="175"></col>
+		<col width="275"></col>
+		<tr>
+			<th title="entryStatus" class="data">Status:&nbsp;</th>
+			<td class="data" onclick="CopyToClipboard('txtEntryStatus')"><span id="txtEntryStatus">&nbsp;</span></td>
+		</tr>
+		<tr>
+			<th title="uid" class="data">GMID:&nbsp;</th>
+			<td class="data" onclick="CopyToClipboard('txtUid')"><span id="txtUid">&nbsp;</span></td>
+		</tr>
+		<tr>
+			<th title="gmUniqueIdentifier" class="data">GMIN:&nbsp;</th>
+			<td class="data" onclick="CopyToClipboard('txtGmUniqueIdentifier')"><span id="txtGmUniqueIdentifier">&nbsp;</span></td>
+		</tr>
+		<tr>
+			<th title="cn" class="data">Full Name:&nbsp;</th>
+			<td class="data" onclick="CopyToClipboard('txtCn')"><span id="txtCn">&nbsp;</span></td>
+		</tr>
+		<tr>
+			<th title="gmPreferredName" class="data">Preferred Name:&nbsp;</th>
+			<td class="data" onclick="CopyToClipboard('txtGmPreferredName')"><span id="txtGmPreferredName">&nbsp;</span></td>
+		</tr>
+		<tr>
+			<th title="title" class="data">Title:&nbsp;</th>
+			<td class="data" onclick="CopyToClipboard('txtTitle')"><span id="txtTitle">&nbsp;</span></td>
+		</tr>
+		<tr>
+			<th title="gmDivision" class="data">Division:&nbsp;</th>
+			<td class="data" onclick="CopyToClipboard('txtGmDivision')"><span id="txtGmDivision">&nbsp;</span></td>
+		</tr>
+		<tr>
+			<th title="gmBusinessFunction" class="data">Function:&nbsp;</th>
+			<td class="data" onclick="CopyToClipboard('txtGmBusinessFunction')"><span id="txtGmBusinessFunction">&nbsp;</span></td>
+		</tr>
+		<tr>
+			<th title="gmOrg" class="data" id="txtGmOrgHeader">Organization:&nbsp;</th>
+			<td class="data" onclick="CopyToClipboard('txtGmOrg')"><span id="txtGmOrg">&nbsp;</span></td>
+		</tr>
+		<tr>
+			<th title="Derived from gmDepartment" class="data">Department Code:&nbsp;</th>
+			<td class="data" onclick="CopyToClipboard('txtGmDeptCode')"><span id="txtGmDeptCode">&nbsp;</span></td>
+		</tr>
+		<tr>
+			<th title="mail" class="data">Internet Email Address:&nbsp;</th>
+			<td class="data" onclick="CopyToClipboard('txtMail')"><span id="txtMail">&nbsp;</span></td>
+		</tr>
+		<tr>
+			<th title="gmOtherMailAddress" class="data">Other Email Address:&nbsp;</th>
+			<td class="data" onclick="CopyToClipboard('txtGmOtherMailAddress')"><span id="txtGmOtherMailAddress">&nbsp;</span></td>
+		</tr>
+		<tr>
+			<th title="telephoneNumber" class="data">Work Phone:&nbsp;</th>
+			<td class="data" onclick="CopyToClipboard('txtTelephoneNumber')"><span id="txtTelephoneNumber">&nbsp;</span></td>
+		</tr>
+		<tr>
+			<th title="mobile" class="data">Mobile Phone:&nbsp;</th>
+			<td class="data" onclick="CopyToClipboard('txtMobile')"><span id="txtMobile">&nbsp;</span></td>
+		</tr>
+	</table>
+</td>
+<td>
+	<!-- COLUMN TWO -->
+	<table border="0">
+		<col width="190"></col>
+		<col width="275"></col>
+		<tr>
+			<th title="gmCompanyAssociation" class="data">Company Association:&nbsp;</th>
+			<td class="data" onclick="CopyToClipboard('txtGmCompanyAssociation')"><span id="txtGmCompanyAssociation">&nbsp;</span></td>
+		</tr>
+		<tr>
+			<th title="gmPersonType" class="data">Person Type:&nbsp;</th>
+			<td class="data" onclick="CopyToClipboard('txtGmPersonType')"><span id="txtGmPersonType">&nbsp;</span></td>
+		</tr>
+		<tr>
+			<th title="nonGmPersonType" class="data">Non-GM Person Type:&nbsp;</th>
+			<td class="data" onclick="CopyToClipboard('txtNonGmPersonType')"><span id="txtNonGmPersonType">&nbsp;</span></td>
+		</tr>
+		<tr>
+			<th title="gmLocationRegion" class="data">Region:&nbsp;</th>
+			<td class="data" onclick="CopyToClipboard('txtGmLocationRegion')"><span id="txtGmLocationRegion">&nbsp;</span></td>
+		</tr>
+		<tr>
+			<th title="gmLocationCountry" class="data">Location Country:&nbsp;</th>
+			<td class="data" onclick="CopyToClipboard('txtGmLocationCountry')"><span id="txtGmLocationCountry">&nbsp;</span></td>
+		</tr>
+		<tr>
+			<th title="personSourceCountry" class="data">Source Country:&nbsp;</th>
+			<td class="data" onclick="CopyToClipboard('txtPersonSourceCountry')"><span id="txtPersonSourceCountry">&nbsp;</span></td>
+		</tr>
+		<tr>
+			<th title="gmWorkAssignmentCountry" class="data">Work Assignment Country:&nbsp;</th>
+			<td class="data" onclick="CopyToClipboard('txtGmWorkAssignmentCountry')"><span id="txtGmWorkAssignmentCountry">&nbsp;</span></td>
+		</tr>
+		<tr>
+			<th title="gmLocationState" class="data">State/Province:&nbsp;</th>
+			<td class="data" onclick="CopyToClipboard('txtGmLocationState')"><span id="txtGmLocationState">&nbsp;</span></td>
+		</tr>
+		<tr>
+			<th title="gmLocationCity" class="data">City:&nbsp;</th>
+			<td class="data" onclick="CopyToClipboard('txtGmLocationCity')"><span id="txtGmLocationCity">&nbsp;</span></td>
+		</tr>
+		<tr>
+			<th title="gmLocationPostalCode" class="data">Postal Code:&nbsp;</th>
+			<td class="data" onclick="CopyToClipboard('txtGmLocationPostalCode')"><span id="txtGmLocationPostalCode">&nbsp;</span></td>
+		</tr>
+		<tr>
+			<th title="gmLocationSite" class="data" id="txtGmLocationSiteHeader">Site:&nbsp;</th>
+			<td class="data" onclick="CopyToClipboard('txtGmLocationSite')"><span id="txtGmLocationSite">&nbsp;</span></td>
+		</tr>
+		<tr>
+			<th title="gmLocationStructure" class="data" id="txtGmLocationStructureHeader">Structure:</th>
+			<td class="data" onclick="CopyToClipboard('txtGmLocationStructure')"><span id="txtGmLocationStructure">&nbsp;</span></td>
+		</tr>
+		<tr>
+			<th title="gmLocationFloor" class="data">Floor:&nbsp;</th>
+			<td class="data" onclick="CopyToClipboard('txtGmLocationFloor')"><span id="txtGmLocationFloor">&nbsp;</span></td>
+		</tr>
+		<tr>
+			<th title="roomNumber" class="data">Workstation:</th>
+			<td class="data" onclick="CopyToClipboard('txtRoomNumber')"><span id="txtRoomNumber">&nbsp;</span></td>
+		</tr>
+	</table>
+</td>
+</tr>
+</table>
+
+<table border="0">
+	<col width="175"></col>
+	<col width="750"></col>
+	<tr>
+		<th title="memberOf" class="data" style="vertical-align:top">Groups:&nbsp;</th>
+		<td class="data" onclick="CopyToClipboard('txtMemberOf')"><span id="txtMemberOf" style="width:750px; height:170px; border-style:solid; border-color:#bbbbbb; border-width:1px; padding:5px; overflow:auto;">&nbsp;</span></td>
+	<tr/>
+	<tr>
+		<td>v3.0</td>
+		<td>
+			<input type="button" id="btnLookup" value="Lookup Person" onClick="ProcessLookup()" style="width:125px" />&nbsp;
+			<input type="button" id="btnOpenProfile" value="Open Profile" onClick="OpenProfile()" style="width:105px" />&nbsp;
+			<input type="button" id="btnOpenOrg" value="Open Org" onClick="OpenOrg()" style="width:95px" />&nbsp;
+			<input type="button" id="btnOpenAdmin" value="Open Access Admin" onClick="OpenAccessAdmin()" style="width:165px" />&nbsp;
+			<input type="button" id="btnReset" value="Reset" onClick="window.location.reload(true)" />&nbsp;
+			<input type="button" id="btnClose" value="Close" onClick="self.close()" />
+		</td>
+	</tr>
+</table>
+<span id="txtGmUserAliases" style="display:inline;"></span>
+<span id="txtGmOrgDirect" style="display:none;"></span>
+<span id="txtGmOrgPrimary" style="display:none;"></span>
+<span id="txtGmDepartment" style="display:none;"></span>
+<span id="txtGmLocationSiteId" style="display:none;"></span>
+<span id="txtGmLocationSiteName" style="display:none;"></span>
+<span id="txtGmLocationStructureId" style="display:none;"></span>
+<span id="txtGmLocationStructureName" style="display:none;"></span>
+</body>
+</html>
